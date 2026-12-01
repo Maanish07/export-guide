@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="ExportGuide purchase, privacy, download and refund information." />
+    <title>ExportGuide | Purchase policies</title>
+    <style>
+      body{margin:0;background:#fbfaf6;color:#18212a;font:16px/1.65 system-ui,sans-serif}
+      main{width:min(820px,90%);margin:56px auto}
+      h1,h2{line-height:1.15;letter-spacing:-.03em}
+      h1{font-size:clamp(34px,6vw,48px)}
+      h2{margin-top:36px;font-size:26px}
+      p{color:#59645f}
+      a{color:#247a58}
+    </style>
+  </head>
+  <body>
+    <main>
+      <a href="/">← Back to ExportGuide</a>
+      <h1>Purchase policies</h1>
+      <section id="terms">
+        <h2>Terms</h2>
+        <p>ExportGuide is an independent educational digital PDF about Indian products, ODOP selections, GI-tagged goods, crafts and agricultural opportunities. It is not professional legal, financial or customs advice and does not guarantee export orders or business outcomes. The price is a one-time INR 49 payment; no physical product or subscription is included.</p>
+        <p>After payment is verified by Razorpay, a temporary download link is provided. Download links expire after 30 minutes. Please save your file when you access it.</p>
+      </section>
+      <section id="privacy">
+        <h2>Privacy</h2>
+        <p>ExportGuide does not create customer accounts or maintain a customer database, and does not ask for or store your name, email address, or payment details. Razorpay processes your payment and may collect information necessary to complete the transaction under its own privacy terms. Vercel may process routine technical request data to operate and secure the website.</p>
+        <p>A short-lived download token is used in your browser session to provide access to the purchased PDF. It is not linked to a customer profile.</p>
+      </section>
+      <section id="refund">
+        <h2>Download and refunds</h2>
+        <p>The PDF becomes available for direct download after successful payment verification. If the download does not work or you believe you were charged incorrectly, contact support with your Razorpay payment reference. Refund requests are reviewed in accordance with applicable consumer rights and payment-provider rules.</p>
+      </section>
+      <p id="contact"></p>
+    </main>
+    <script>
+      fetch('/api/config')
+        .then((response) => response.json())
+        .then((config) => {
+          if (config.support) {
+            const contact = document.getElementById('contact');
+            contact.textContent = 'Support: ';
+            const link = document.createElement('a');
+            link.href = `mailto:${config.support}`;
+            link.textContent = config.support;
+            contact.append(link);
+          }
+        });
+    </script>
+  </body>
+</html>

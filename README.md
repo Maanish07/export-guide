@@ -1,22 +1,31 @@
-# ExportGuide - India to the world
+# ExportGuide
 
-Single-server Node.js 22.13+ project. Responsive React landing page, Razorpay hosted checkout, SQLite persistent orders, SMTP PDF fulfilment with retry worker, and buyer-verified reviews. No admin panel, fabricated reviews, or actual PDF supplied.
+React product guide with Razorpay checkout and direct post-payment PDF downloads. It has no customer database, login, order history, email collection, or admin panel. Razorpay processes payments; a private Vercel Blob store holds the product PDF.
 
 ## Local setup
-1. Install Node.js 22 LTS (22.13 or higher). Open this folder in a terminal.
-2. `npm install`
-3. Build the React website with `npm run build`.
-4. `cp .env.example .env` (Windows: copy the file manually). Configure values privately; do not commit .env.
-5. `npm start` then open http://localhost:3000. Preview mode is intentionally enabled until the launch requirements are met.
-6. Place the actual PDF at `private/exportguide.pdf`, outside public. Confirm the file fits your SMTP attachment limits. Add genuine cover and sample images and update the React app in `client/src/main.jsx`; confirm the suggested topics against the PDF. Finalize policy text and business/support details. Remove draft notices only after review.
-7. Use Razorpay test keys first. Set auto-capture in Razorpay. Set webhook URL to `https://YOUR-DOMAIN/api/webhook` and subscribe to `payment.captured` and `order.paid`. Use the configured webhook secret. For local testing use a trusted HTTPS tunnel and set PUBLIC_ORIGIN to its exact origin. Set LAUNCH_READY=true only after completing the setup. Test keys are visibly marked; switch to live keys only after end-to-end testing.
-8. Configure SMTP host, port, credentials and verified sender. Port 587 uses STARTTLS; port 465 use SMTP_SECURE=true. Configure SPF/DKIM/DMARC for your domain. Use an SMTP test inbox when testing. Test successful and failed payment, cancelled checkout, duplicate webhook, invalid signature, incorrect amount, delivery failure and retry. Confirm PDF attachment opens.
 
-## Deployment
-Use a persistent single-instance Node hosting service or VPS with HTTPS reverse proxy and durable private volume for database/PDF. Set PUBLIC_ORIGIN to your exact HTTPS origin, without trailing slash. Set TRUST_PROXY=1 only behind exactly one trusted reverse proxy; restrict direct access to the app port. Do not host private files via the proxy. Keep the process running continuously; the delivery/reconciliation workers require it. Back up SQLite consistently using SQLite backup tooling, not a raw copy during writes. Test restoring backups. Do not expose .env or private directory. SQLite is chosen instead of MySQL to simplify a single-instance deployment. Migrate to a managed DB/queue for multiple instances.
+1. Install Node.js 22.13 or newer and run `npm install`.
+2. Copy `.env.example` to `.env`. Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `DOWNLOAD_TOKEN_SECRET`, and `BLOB_PDF_PATH`.
+3. Create a **private** Vercel Blob store and create a read/write token for local development. Set it as `BLOB_READ_WRITE_TOKEN` in `.env`.
+4. Upload your PDF with `npm run upload:guide -- /absolute/path/to/your-guide.pdf`. Set `BLOB_PDF_PATH` to the pathname printed by the uploader.
+5. Run `npm run build`, then `npm start` and open http://localhost:3000. Use Razorpay test keys until the purchase and download flow has been verified.
 
-## Operational notes
-Amount is fixed server-side at 4900 paise. Checkout callback HMAC and captured payment API verification, signed raw-body webhooks, durable order state, periodic recent-order reconciliation. Duplicate callbacks/webhooks cannot create a second fulfilment record. SMTP acceptance is not a guarantee of inbox delivery. If process crashes during sending, exact-once email cannot be guaranteed with ordinary SMTP. Automatic retries max five. Reconciliation covers up to 25 recent created orders per run, within 24h; check Razorpay dashboard for older/unreconciled payments. Refunds are handled manually in Razorpay; order records are managed through the database. Cancelled payment orders remain created, not classified as failed. Reviews require the purchaser's session token and consent, then appear publicly as verified-purchaser feedback. No actual payment or SMTP credentials included. Test integration on your own merchant/test account before launch.
+Generate a download signing secret with `openssl rand -hex 32`. Never commit `.env` or share your Razorpay or Blob secrets.
 
-## Validation
-`npm run build` compiles the React app into `public/app`, which Express serves. `npm test` runs local signature and captured-payment tests. `node --check server.js` checks syntax. Real gateway and SMTP behaviour must be tested with configured accounts. Use `npm run dev` for frontend development and `npm start` for the Express API.
+## Deploy to Vercel
+
+1. Import this repository into Vercel. Use the repository root as the project root. `vercel.json` configures the Vite build, static output and API rewrites.
+2. Create and connect a **private** Vercel Blob store to the Vercel project. Upload the product PDF as `product/indian-product-export-guide.pdf` (or update `BLOB_PDF_PATH` to match its pathname). The private Blob store contains the guide only, not customer data.
+3. Add these environment variables to Vercel for Production (and Preview if needed): `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `DOWNLOAD_TOKEN_SECRET`, `BLOB_PDF_PATH`, and optionally `SUPPORT_EMAIL`. Connecting the Blob store supplies its runtime access configuration.
+4. Deploy and test with Razorpay test keys. Confirm a captured INR 49 payment produces a working download. Switch to live Razorpay keys only after a successful end-to-end test.
+5. Add `www.exportguide.in` under the Vercel project's **Settings → Domains**, then copy the exact DNS records Vercel provides into your domain registrar. Vercel may also recommend a redirect or DNS record for the apex domain.
+
+No database, SMTP server, background worker, or payment webhook is used. A signed download URL expires after 30 minutes. The browser may keep that temporary link in session storage so the buyer can retry the download during the session. Razorpay handles payment processing and may collect information required by its checkout; Vercel may process routine request metadata.
+
+## Development and validation
+
+- `npm run dev` starts Vite for frontend work; run `npm start` separately for the local API and static server.
+- `npm run build` builds the React site into `public/app`.
+- `npm test` checks payment validation and download-token signing/expiry.
+
+The deployment cannot process real payments until valid Razorpay credentials and the actual guide PDF are configured.

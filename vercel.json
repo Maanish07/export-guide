@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run build",
+  "outputDirectory": "public/app",
+  "rewrites": [
+    { "source": "/api/config", "destination": "/api/index?endpoint=config" },
+    { "source": "/api/orders", "destination": "/api/index?endpoint=orders" },
+    { "source": "/api/verify", "destination": "/api/index?endpoint=verify" },
+    { "source": "/api/download", "destination": "/api/index?endpoint=download" }
+  ]
+}

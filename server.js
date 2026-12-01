@@ -1,42 +1,94 @@
-import express from 'express';
-import rateLimit from 'express-rate-limit';
-import nodemailer from 'nodemailer';
-import {DatabaseSync} from 'node:sqlite';
-import {randomUUID,randomBytes,createHash} from 'node:crypto';
-import {existsSync,mkdirSync,statSync} from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { Readable } from 'node:stream';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {PRICE,validSignature,captured,safeEqual} from './security.js';
-const root=path.dirname(fileURLToPath(import.meta.url));process.chdir(root);
-const e=process.env, app=express(), origin=e.PUBLIC_ORIGIN||'http://localhost:3000';
-const pdf=path.resolve(e.PDF_PATH||'private/exportguide.pdf'), dbPath=path.resolve(e.DB_PATH||'private/orders.sqlite');
-if([pdf,dbPath].some(p=>p.startsWith(path.join(root,'public')+path.sep)))throw Error('Private files must not be under public');
-mkdirSync(path.dirname(dbPath),{recursive:true});
-const db=new DatabaseSync(dbPath);db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, name TEXT NOT NULL,email TEXT NOT NULL,amount INTEGER NOT NULL, payment_id TEXT UNIQUE, status TEXT DEFAULT 'created', delivery TEXT DEFAULT 'pending', attempts INTEGER DEFAULT 0, next_attempt INTEGER DEFAULT 0, created INTEGER NOT NULL, paid_at INTEGER, sent_at INTEGER, error TEXT); CREATE TABLE IF NOT EXISTS reviews(id INTEGER PRIMARY KEY, order_id TEXT UNIQUE NOT NULL, name TEXT NOT NULL, city TEXT NOT NULL, rating INTEGER NOT NULL, text TEXT NOT NULL, approved INTEGER DEFAULT 0);`);
-const ready=()=>e.LAUNCH_READY==='true'&&['RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET','RAZORPAY_WEBHOOK_SECRET','SMTP_HOST','SMTP_USER','SMTP_PASSWORD','SMTP_FROM_EMAIL','SUPPORT_EMAIL','BUSINESS_NAME','BUSINESS_ADDRESS'].every(k=>e[k])&&existsSync(pdf)&&statSync(pdf).isFile()&&statSync(pdf).size>0;
-const mail=nodemailer.createTransport({host:e.SMTP_HOST||'localhost',port:Number(e.SMTP_PORT||587),secure:e.SMTP_SECURE==='true',requireTLS:e.SMTP_SECURE!=='true',auth:{user:e.SMTP_USER,pass:e.SMTP_PASSWORD},connectionTimeout:15000,socketTimeout:30000});
-const hash=s=>createHash('sha256').update(s).digest('hex');
-const get=id=>db.prepare('SELECT * FROM orders WHERE id=?').get(id);
-async function razor(endpoint,body){const r=await fetch('https://api.razorpay.com/v1/'+endpoint,{method:body?'POST':'GET',headers:{Authorization:'Basic '+Buffer.from(`${e.RAZORPAY_KEY_ID}:${e.RAZORPAY_KEY_SECRET}`).toString('base64'),'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Gateway request failed');return r.json();}
-function markPaid(p){const o=get(p?.order_id||'');if(!o||!captured(p,o))return false;db.prepare("UPDATE orders SET status='paid',payment_id=?,paid_at=?,next_attempt=0 WHERE id=? AND status='created'").run(p.id,Date.now(),o.id);return get(o.id).payment_id===p.id;}
-app.disable('x-powered-by');if(e.TRUST_PROXY==='1')app.set('trust proxy',1);
-app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), geolocation=()'});if(req.path.startsWith('/api'))res.set('Cache-Control','no-store');next();});
-app.post('/api/webhook',express.raw({type:'application/json',limit:'256kb'}),(req,res)=>{if(!Buffer.isBuffer(req.body)||!validSignature(e.RAZORPAY_WEBHOOK_SECRET,req.body,req.get('x-razorpay-signature')))return res.sendStatus(401);let event;try{event=JSON.parse(req.body);}catch{return res.sendStatus(400);}if(['payment.captured','order.paid'].includes(event.event))markPaid(event.payload?.payment?.entity);res.sendStatus(200);});
-app.use(express.json({limit:'16kb'}));
-app.use('/api',rateLimit({windowMs:60000,limit:60,standardHeaders:true,legacyHeaders:false}));
-app.use((req,res,next)=>{if(req.method==='POST'&&req.get('origin')!==origin)return res.status(403).json({error:'Invalid origin'});next();});
-app.get('/api/config',(req,res)=>res.json({ready:ready(),testMode:(e.RAZORPAY_KEY_ID||'').startsWith('rzp_test_'),support:e.SUPPORT_EMAIL||'',business:e.BUSINESS_NAME||'',address:e.BUSINESS_ADDRESS||''}));
-app.post('/api/orders',rateLimit({windowMs:60000,limit:8}),async(req,res)=>{if(!ready())return res.status(503).json({error:'Checkout not yet configured. No payment collected.'});const name=String(req.body.name||'').trim(),email=String(req.body.email||'').trim().toLowerCase();if(!name||name.length>100||email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||req.body.consent!==true)return res.status(400).json({error:'Enter valid details and accept the policies.'});const token=randomBytes(32).toString('hex');const o=await razor('orders',{amount:PRICE,currency:'INR',receipt:randomUUID()});if(o.amount!==PRICE||o.currency!=='INR')throw Error('Invalid gateway order');db.prepare('INSERT INTO orders(id,token_hash,name,email,amount,created) VALUES(?,?,?,?,?,?)').run(o.id,hash(token),name,email,PRICE,Date.now());res.json({orderId:o.id,token,key:e.RAZORPAY_KEY_ID,amount:PRICE,currency:'INR'});});
-function authorized(id,token){const o=get(String(id||''));return o&&typeof token==='string'&&safeEqual(o.token_hash,hash(token))?o:null;}
-app.post('/api/verify',async(req,res)=>{const b=req.body,o=authorized(b.razorpay_order_id,b.token);if(!o||!/^pay_[a-zA-Z0-9]+$/.test(b.razorpay_payment_id||'')||!validSignature(e.RAZORPAY_KEY_SECRET,o.id+'|'+b.razorpay_payment_id,b.razorpay_signature))return res.status(400).json({error:'Payment verification failed.'});const p=await razor('payments/'+b.razorpay_payment_id);markPaid(p);const updated=get(o.id);res.json({status:updated.status,delivery:updated.delivery});});
-app.post('/api/status',(req,res)=>{const o=authorized(req.body.orderId,req.body.token);if(!o)return res.sendStatus(404);res.json({status:o.status,delivery:o.delivery});});
-app.get('/api/reviews',(req,res)=>res.json(db.prepare('SELECT name,city,rating,text FROM reviews WHERE approved=1 ORDER BY id DESC LIMIT 100').all()));
-app.post('/api/reviews',(req,res)=>{const b=req.body,o=authorized(b.orderId,b.token);if(!o||o.status!=='paid')return res.status(403).json({error:'Verified purchase required'});const text=String(b.text||'').trim(),city=String(b.city||'').trim(),name=String(b.name||'').trim(),rating=Number(b.rating);if(!b.consent||!name||name.length>70||city.length>80||text.length<10||text.length>1200||!Number.isInteger(rating)||rating<1||rating>5)return res.status(400).json({error:'Invalid review'});db.prepare('INSERT OR IGNORE INTO reviews(order_id,name,city,rating,text,approved) VALUES(?,?,?,?,?,1)').run(o.id,name,city,rating,text);res.json({ok:true});});
-let busy=false;async function deliver(){if(busy||!ready())return;busy=true;try{const o=db.prepare("SELECT * FROM orders WHERE status='paid' AND delivery IN ('pending','retry') AND next_attempt<=? AND attempts<5 ORDER BY paid_at LIMIT 1").get(Date.now());if(!o)return;const claim=db.prepare("UPDATE orders SET delivery='sending',attempts=attempts+1 WHERE id=? AND delivery IN ('pending','retry')").run(o.id);if(!claim.changes)return;try{const info=await mail.sendMail({from:{name:'ExportGuide',address:e.SMTP_FROM_EMAIL},to:o.email,subject:'Your Indian ExportGuide PDF',text:`Hello ${o.name},\nThank you for your INR 49 purchase. Your guide is attached.\nPayment reference: ${o.payment_id}\nSupport: ${e.SUPPORT_EMAIL}\nTeam ExportGuide`,attachments:[{filename:'ExportGuide.pdf',path:pdf}]});if(!info.accepted?.length)throw Error('SMTP recipient not accepted');db.prepare("UPDATE orders SET delivery='sent',sent_at=?,error=NULL WHERE id=?").run(Date.now(),o.id);}catch{db.prepare("UPDATE orders SET delivery='retry',next_attempt=?,error='SMTP send failed' WHERE id=?").run(Date.now()+60000*2**o.attempts,o.id);}}finally{busy=false;}}
-setInterval(()=>deliver().catch(()=>console.error('Delivery worker error')),5000).unref();
-// A crash after SMTP accepts a message can leave an uncertain state; exact-once delivery is not guaranteed.
-let reconciling=false;setInterval(async()=>{if(reconciling||!ready())return;reconciling=true;try{const rows=db.prepare("SELECT id FROM orders WHERE status='created' AND created>? ORDER BY created DESC LIMIT 25").all(Date.now()-86400000);for(const o of rows){try{const result=await razor('orders/'+o.id+'/payments');for(const p of result.items||[])if(markPaid(p))break;}catch{}}}finally{reconciling=false;}},120000).unref();
-app.use(express.static(path.join(root,'public','app'),{dotfiles:'deny'}));
-app.use(express.static(path.join(root,'public'),{dotfiles:'deny'}));
-app.use((err,req,res,next)=>{console.error('Request failed',err.message);if(!res.headersSent)res.status(500).json({error:'Request could not be completed. Please contact support if payment was made.'});});
-app.listen(Number(e.PORT||3000),()=>console.log('ExportGuide listening on '+origin));
+import { fileURLToPath } from 'node:url';
+import api from './api/index.js';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const publicRoot = path.join(root, 'public', 'app');
+const port = Number(process.env.PORT || 3000);
+const origin = `http://localhost:${port}`;
+const contentTypes = {
+  '.css': 'text/css; charset=utf-8',
+  '.html': 'text/html; charset=utf-8',
+  '.ico': 'image/x-icon',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+};
+
+function setSecurityHeaders(res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+}
+
+async function handleApi(req, res) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 8192) {
+      res.writeHead(413, { 'Content-Type': 'application/json' }).end('{"error":"Request body is too large."}');
+      return;
+    }
+    chunks.push(chunk);
+  }
+  const body = ['GET', 'HEAD'].includes(req.method) ? undefined : Buffer.concat(chunks);
+  const request = new Request(`http://${req.headers.host || `localhost:${port}`}${req.url}`, {
+    method: req.method,
+    headers: req.headers,
+    body,
+    ...(body ? { duplex: 'half' } : {}),
+  });
+  const response = await api.fetch(request);
+  res.writeHead(response.status, Object.fromEntries(response.headers));
+  if (response.body) Readable.fromWeb(response.body).pipe(res);
+  else res.end();
+}
+
+const server = createServer(async (req, res) => {
+  setSecurityHeaders(res);
+  try {
+    const url = new URL(req.url, origin);
+    if (url.pathname.startsWith('/api/')) {
+      await handleApi(req, res);
+      return;
+    }
+    if (!['GET', 'HEAD'].includes(req.method)) {
+      res.writeHead(405, { Allow: 'GET, HEAD' }).end();
+      return;
+    }
+    const pathname = decodeURIComponent(url.pathname === '/' ? '/index.html' : url.pathname);
+    const filename = path.resolve(publicRoot, `.${pathname}`);
+    if (filename !== publicRoot && !filename.startsWith(`${publicRoot}${path.sep}`)) {
+      res.writeHead(403).end();
+      return;
+    }
+    let info;
+    try {
+      info = statSync(filename);
+      if (info.isDirectory()) {
+        res.writeHead(404).end();
+        return;
+      }
+    } catch {
+      res.writeHead(404).end('Not found');
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Length': info.size,
+      'Content-Type': contentTypes[path.extname(filename)] || 'application/octet-stream',
+    });
+    if (req.method === 'HEAD') res.end();
+    else createReadStream(filename).pipe(res);
+  } catch (error) {
+    console.error('Request failed:', error.message);
+    if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end('{"error":"The request could not be completed."}');
+  }
+});
+
+server.listen(port, () => console.log(`ExportGuide listening on ${origin}`));
