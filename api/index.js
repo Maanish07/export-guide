@@ -1,17 +1,30 @@
-import { get } from '@vercel/blob';
 import { randomUUID } from 'node:crypto';
 import { PRICE, captured, createDownloadToken, readDownloadToken, validSignature } from '../security.js';
 
 const env = process.env;
 const downloadTokenLifetimeSeconds = 30 * 60;
 
+function getGuideDriveUrl() {
+  try {
+    const url = new URL(env.GUIDE_DRIVE_URL);
+    if (
+      url.protocol === 'https:'
+      && ['drive.google.com', 'docs.google.com'].includes(url.hostname)
+      && !url.username
+      && !url.password
+    ) return url.href;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function isReady() {
   return Boolean(
     env.RAZORPAY_KEY_ID
     && env.RAZORPAY_KEY_SECRET
     && env.DOWNLOAD_TOKEN_SECRET?.length >= 32
-    && env.BLOB_PDF_PATH
-    && (env.BLOB_STORE_ID || env.BLOB_READ_WRITE_TOKEN),
+    && getGuideDriveUrl(),
   );
 }
 
@@ -95,8 +108,8 @@ async function verifyPayment(request) {
   return json({ token, expiresAt });
 }
 
-async function downloadGuide(request) {
-  if (!isReady()) return json({ error: 'Product download is not configured.' }, 503);
+async function getGuideLink(request) {
+  if (!isReady()) return json({ error: 'Product delivery is not configured.' }, 503);
   const body = await parseBody(request);
   const entitlement = readDownloadToken(env.DOWNLOAD_TOKEN_SECRET, body?.token);
   if (!entitlement) return json({ error: 'This download link is invalid or expired.' }, 401);
@@ -106,19 +119,7 @@ async function downloadGuide(request) {
     return json({ error: 'The verified payment could not be confirmed.' }, 403);
   }
 
-  const blob = await get(env.BLOB_PDF_PATH, { access: 'private' });
-  if (!blob || blob.statusCode !== 200 || !blob.stream) {
-    return json({ error: 'The product PDF is not available. Please contact support.' }, 503);
-  }
-  return new Response(blob.stream, {
-    headers: {
-      'Cache-Control': 'private, no-store',
-      'Content-Disposition': 'attachment; filename="Indian-Product-Export-Guide.pdf"',
-      'Content-Length': String(blob.blob.size),
-      'Content-Type': 'application/pdf',
-      'X-Content-Type-Options': 'nosniff',
-    },
-  });
+  return json({ url: getGuideDriveUrl() });
 }
 
 export default {
@@ -144,7 +145,7 @@ export default {
       }
       if (request.method === 'POST' && endpoint === 'orders') return await createOrder();
       if (request.method === 'POST' && endpoint === 'verify') return await verifyPayment(request);
-      if (request.method === 'POST' && endpoint === 'download') return await downloadGuide(request);
+      if (request.method === 'POST' && endpoint === 'guide-link') return await getGuideLink(request);
       return json({ error: 'Not found.' }, 404);
     } catch (error) {
       console.error('API request failed:', error.message);

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../public/style.css';
-import './download.css';
 
 const chapters = [
   'ODOP product discovery',
@@ -65,30 +64,10 @@ function ProductCards() {
   );
 }
 
-function getSavedDownload() {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem('egDownload') || 'null');
-    if (
-      typeof saved?.token === 'string'
-      && saved.token.length < 2048
-      && Number.isInteger(saved.expiresAt)
-    ) return saved;
-    sessionStorage.removeItem('egDownload');
-  } catch {
-    return null;
-  }
-  return null;
-}
-
 function CheckoutDialog({ config, shouldOpen, onOpen, onOpened }) {
   const dialogRef = useRef(null);
   const [message, setMessage] = useState('');
   const [isPaying, setIsPaying] = useState(false);
-  const [isDownloading, setIsDownloading] = useState(false);
-  const [download, setDownload] = useState(getSavedDownload);
-  const [downloadExpired, setDownloadExpired] = useState(() => (
-    download && download.expiresAt <= Math.floor(Date.now() / 1000)
-  ));
   const [paymentResponse, setPaymentResponse] = useState(null);
 
   useEffect(() => {
@@ -99,15 +78,6 @@ function CheckoutDialog({ config, shouldOpen, onOpen, onOpened }) {
     else setMessage('');
   }, [config.ready, onOpened, shouldOpen]);
 
-  useEffect(() => {
-    if (!download) return undefined;
-    const timeout = window.setTimeout(() => {
-      setDownloadExpired(true);
-      setMessage('Your download link expired. Please contact support if you already paid.');
-    }, Math.max(0, download.expiresAt * 1000 - Date.now()));
-    return () => window.clearTimeout(timeout);
-  }, [download]);
-
   const close = () => dialogRef.current.close();
 
   async function verifyPayment(response) {
@@ -115,15 +85,14 @@ function CheckoutDialog({ config, shouldOpen, onOpen, onOpened }) {
     try {
       const result = await api('/api/verify', response);
       const entitlement = { token: result.token, expiresAt: result.expiresAt };
-      setDownload(entitlement);
-      setDownloadExpired(false);
       try {
         sessionStorage.setItem('egDownload', JSON.stringify(entitlement));
       } catch {
-        setMessage('Your download is ready. Keep this page open until you save the PDF.');
+        window.location.assign(`/success.html#token=${encodeURIComponent(result.token)}`);
+        return;
       }
       setPaymentResponse(null);
-      setMessage('Payment verified. Your download is available for the next 30 minutes.');
+      window.location.assign('/success.html');
     } catch (error) {
       setMessage(`${error.message} If payment succeeded, retry verification before paying again.`);
     }
@@ -157,8 +126,8 @@ function CheckoutDialog({ config, shouldOpen, onOpen, onOpened }) {
         },
         modal: {
           ondismiss: () => {
-            if (!download && !dialogRef.current.open) dialogRef.current.showModal();
-            if (!download) setMessage('Checkout closed. If your payment completed, finish verification before trying to pay again.');
+            if (!dialogRef.current.open) dialogRef.current.showModal();
+            setMessage('Checkout closed. If your payment completed, finish verification before trying to pay again.');
           },
         },
       });
@@ -168,33 +137,6 @@ function CheckoutDialog({ config, shouldOpen, onOpen, onOpened }) {
       setMessage(error.message);
     } finally {
       setIsPaying(false);
-    }
-  }
-
-  async function downloadGuide() {
-    if (!download || isDownloading || downloadExpired) return;
-    setIsDownloading(true);
-    try {
-      const response = await fetch('/api/download', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: download.token }),
-      });
-      if (!response.ok) {
-        const result = await response.json().catch(() => ({ error: 'Download request failed.' }));
-        throw new Error(result.error || 'Download request failed.');
-      }
-      const fileUrl = URL.createObjectURL(await response.blob());
-      const link = document.createElement('a');
-      link.href = fileUrl;
-      link.download = 'Indian-Product-Export-Guide.pdf';
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(fileUrl), 1000);
-      setMessage('Your PDF download has started.');
-    } catch (error) {
-      setMessage(error.message);
-    } finally {
-      setIsDownloading(false);
     }
   }
 
@@ -209,11 +151,9 @@ function CheckoutDialog({ config, shouldOpen, onOpen, onOpened }) {
         <div className="eyebrow">ORDER SUMMARY</div>
         <h2>Get your digital guide.</h2>
         <div className="total"><b>Digital PDF</b><strong>₹49</strong></div>
-        {!download && <p>Pay securely with Razorpay. After payment is verified, download the PDF directly—no ExportGuide account or email form.</p>}
-        {!download && <button type="button" onClick={startCheckout} disabled={!config.ready || isPaying}>{isPaying ? 'Opening secure checkout…' : 'Pay ₹49 via Razorpay'}</button>}
-        {download && <button className="download-link" type="button" onClick={downloadGuide} disabled={isDownloading || downloadExpired}>{downloadExpired ? 'Download link expired' : isDownloading ? 'Preparing your download…' : 'Download your guide →'}</button>}
-        {downloadExpired && config.support && <small>Need help? <a href={`mailto:${config.support}`}>Contact support</a>.</small>}
-        {paymentResponse && !download && <button type="button" className="verify-again" onClick={() => verifyPayment(paymentResponse)}>Retry payment verification</button>}
+        <p>Pay securely with Razorpay. After payment is verified, a delivery page will show your Google Drive PDF link.</p>
+        <button type="button" onClick={startCheckout} disabled={!config.ready || isPaying}>{isPaying ? 'Opening secure checkout…' : 'Pay ₹49 via Razorpay'}</button>
+        {paymentResponse && <button type="button" className="verify-again" onClick={() => verifyPayment(paymentResponse)}>Retry payment verification</button>}
         <small><a href="/policies.html" target="_blank" rel="noreferrer">Purchase, privacy and refund policies</a></small>
         <p id="message" role="status">{message}</p>
         <small>Razorpay processes your payment. ExportGuide does not save customer or payment details.</small>
@@ -293,7 +233,7 @@ function App() {
                 </svg>
                 <small>MADE IN INDIA. SOLD TO THE WORLD.</small>
               </div>
-              <div className="float f1">↓ <b>Download after payment</b></div>
+              <div className="float f1">↓ <b>PDF link after payment</b></div>
               <div className="float f2">✓ <b>One-time payment</b></div>
             </div>
           </div>
@@ -329,11 +269,11 @@ function App() {
           <div className="resources">{resources.map(([name, description, href]) => <a key={name} href={href} target="_blank" rel="noopener noreferrer">{name}<small>{description}</small></a>)}</div>
         </section>
         <section className="sample section" id="privacy"><div className="wrap split">
-          <div><div className="eyebrow">BUILT FOR YOUR PRIVACY</div><h2>Simple purchase. Direct download.</h2><p>No ExportGuide account or email form. After Razorpay confirms your payment, download the guide straight to your device.</p></div>
-          <div className="panel"><h3>No customer database</h3><p>ExportGuide does not create customer accounts or store names, email addresses, or payment details. Razorpay processes payment information under its own privacy terms.</p><hr /><h3>Secure download</h3><p>Your PDF link is temporary and only issued after the payment is verified.</p></div>
+          <div><div className="eyebrow">BUILT FOR YOUR PRIVACY</div><h2>Simple purchase. Direct access.</h2><p>No ExportGuide account or email form. After Razorpay confirms your payment, a delivery page displays your Google Drive guide link.</p></div>
+          <div className="panel"><h3>No customer database</h3><p>ExportGuide does not create customer accounts or store names, email addresses, or payment details. Razorpay processes payment information under its own privacy terms.</p><hr /><h3>Payment-gated link</h3><p>Your Google Drive link is shown only after payment verification. Anyone with the Drive link may be able to share it.</p></div>
         </div></section>
         <section className="wrap section"><div className="eyebrow">SIMPLE AND TRANSPARENT</div><h2>Three steps to your guide.</h2>
-          <div className="three steps"><article><strong>01</strong><h3>Open secure checkout</h3><p>Pay once through Razorpay.</p></article><article><strong>02</strong><h3>Payment is verified</h3><p>We confirm the payment with Razorpay.</p></article><article><strong>03</strong><h3>Download your PDF</h3><p>Save the guide directly to your device.</p></article></div>
+          <div className="three steps"><article><strong>01</strong><h3>Open secure checkout</h3><p>Pay once through Razorpay.</p></article><article><strong>02</strong><h3>Payment is verified</h3><p>We confirm the payment with Razorpay.</p></article><article><strong>03</strong><h3>Open your delivery page</h3><p>View or download the PDF from Google Drive.</p></article></div>
         </section>
         <section className="offer"><div className="wrap split">
           <div><div className="eyebrow light">DISCOVER BEFORE YOU EXPORT</div><h2>India's products are extraordinary. Find their market.</h2><p>Use a focused guide to explore origin, category, positioning and export potential.</p></div>
@@ -342,7 +282,7 @@ function App() {
         <section id="faq" className="wrap section"><div className="eyebrow">HAVE QUESTIONS?</div><h2>Frequently asked questions.</h2>
           <div className="faq">
             <details open><summary>Is this a subscription?</summary><p>No. It is a one-time ₹49 digital purchase.</p></details>
-            <details><summary>How will I receive my PDF?</summary><p>After Razorpay confirms payment, a temporary download button appears. Save the PDF directly to your device.</p></details>
+            <details><summary>How will I receive my PDF?</summary><p>After Razorpay confirms payment, a delivery page appears with a link to view or download the PDF from Google Drive.</p></details>
             <details><summary>Does ExportGuide store my personal information?</summary><p>ExportGuide does not ask for your name or email, create an account, or store customer or payment details. Razorpay processes the payment.</p></details>
             <details><summary>Is ExportGuide government approved?</summary><p>No. This is an independent educational resource.</p></details>
             <details><summary>Does it guarantee export orders or income?</summary><p>No. Results depend on product, market, regulations and execution.</p></details>

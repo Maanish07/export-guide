@@ -1,0 +1,18 @@
+.delivery-page{min-height:100vh;background:#f7f5ef;color:#18212a;display:flex;flex-direction:column}
+.delivery-header{width:min(1120px,90%);margin:0 auto;padding:24px 0;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e6e2d7}
+.delivery-header>span,.delivery-footer{font-size:12px;letter-spacing:.08em;color:#65716b}
+.delivery-main{width:min(720px,90%);margin:auto;flex:1;display:grid;place-items:center;padding:56px 0}
+.delivery-card{width:100%;padding:clamp(28px,7vw,64px);background:#fff;border:1px solid #e8e4d9;border-radius:20px;box-shadow:0 24px 70px #18212a12;text-align:center}
+.delivery-mark{width:62px;height:62px;border-radius:50%;margin:0 auto 26px;background:#f4ead6;color:#805a23;display:grid;place-items:center;font-weight:900;letter-spacing:-.04em}
+.delivery-mark.is-ready{background:#e2f1e7;color:#247a58;font-size:30px}
+.delivery-card h1{font-size:clamp(32px,6vw,48px);line-height:1.08;letter-spacing:-.045em;margin:12px 0}
+.delivery-message{color:#59645f;font-size:16px;line-height:1.65}
+.drive-button{display:inline-flex;align-items:center;gap:12px;margin:20px 0 8px;padding:15px 22px;background:#247a58;color:white;border-radius:8px;text-decoration:none;font-weight:800}
+.drive-button:hover{background:#1d6749}
+.delivery-hint{margin:8px auto 24px;color:#59645f;font-size:14px}
+.delivery-expiry{padding:14px;background:#f8f4e9;border-radius:8px;color:#675d48;font-size:13px}
+.drive-notice{margin:28px 0 0;padding-top:20px;border-top:1px solid #ece9e1;color:#78817c;font-size:12px;line-height:1.6}
+.support-link,.home-link{display:block;width:fit-content;margin:16px auto;color:#247a58;font-weight:700}
+.delivery-footer{width:min(1120px,90%);margin:0 auto;padding:20px 0;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid #e6e2d7;letter-spacing:normal}
+.delivery-footer a{color:#247a58}
+@media(max-width:560px){.delivery-header>span{font-size:10px}.delivery-footer{font-size:11px}}

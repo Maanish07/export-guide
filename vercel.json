@@ -6,6 +6,6 @@
     { "source": "/api/config", "destination": "/api/index?endpoint=config" },
     { "source": "/api/orders", "destination": "/api/index?endpoint=orders" },
     { "source": "/api/verify", "destination": "/api/index?endpoint=verify" },
-    { "source": "/api/download", "destination": "/api/index?endpoint=download" }
+    { "source": "/api/guide-link", "destination": "/api/index?endpoint=guide-link" }
   ]
 }
